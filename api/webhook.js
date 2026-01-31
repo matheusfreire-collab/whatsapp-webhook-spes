@@ -1,30 +1,53 @@
-export default function handler(req, res) {
-  const VERIFY_TOKEN = "spes_whatsapp_webhook_9f3aK2LmP8qR7xT";
+import crypto from "crypto";
+import { VercelRequest, VercelResponse } from "@vercel/node";
 
+const VERIFY_TOKEN = process.env.VERIFY_TOKEN!;
+const APP_SECRET = process.env.APP_SECRET!;
+
+// 🔐 Verifica se o POST realmente veio da Meta
+function verifySignature(req: VercelRequest, rawBody: Buffer) {
+  const signature = req.headers["x-hub-signature-256"] as string;
+  if (!signature) return false;
+
+  const expectedSignature =
+    "sha256=" +
+    crypto
+      .createHmac("sha256", APP_SECRET)
+      .update(rawBody)
+      .digest("hex");
+
+  return signature === expectedSignature;
+}
+
+export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // ✅ Verificação inicial da Meta (GET)
   if (req.method === "GET") {
     const mode = req.query["hub.mode"];
     const token = req.query["hub.verify_token"];
     const challenge = req.query["hub.challenge"];
 
-    if (mode && token === VERIFY_TOKEN) {
+    if (mode === "subscribe" && token === VERIFY_TOKEN) {
       return res.status(200).send(challenge);
-    } else {
-      return res.status(403).send("Forbidden");
     }
+    return res.sendStatus(403);
   }
 
+  // ✅ Recebimento de eventos (POST)
   if (req.method === "POST") {
-    const body = req.body;
+    const rawBody = Buffer.from(JSON.stringify(req.body));
 
-    const message =
-      body?.entry?.[0]?.changes?.[0]?.value?.messages?.[0];
-
-    if (message) {
-      console.log("Mensagem recebida:", message.text?.body);
+    if (!verifySignature(req, rawBody)) {
+      console.log("❌ Assinatura inválida");
+      return res.sendStatus(403);
     }
 
-    return res.status(200).send("EVENT_RECEIVED");
+    console.log("✅ Webhook legítimo da Meta");
+    console.log(JSON.stringify(req.body, null, 2));
+
+    // Aqui você depois pode tratar mensagens, status, etc.
+
+    return res.sendStatus(200);
   }
 
-  res.status(404).end();
+  return res.sendStatus(405);
 }
